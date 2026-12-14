@@ -980,6 +980,11 @@ static constexpr uint32_t g15E4TabN=8192, g15E4IdN=4096;
 // guc_context_set_prio). e->pr = prioridade enviada + 1 (0 = nenhuma). G15Guc70Prio: 0 ligado, 1-4 registros por
 // prioridade, 5 trocas enviadas, 6-9 registros do WindowServer por prioridade, 10 ultima troca (id<<8|de<<4|para).
 static uint32_t g15PrioSt[12] {};
+// v24b (14/12): no GuC 70 as faixas de prioridade sao estritas; com o valor da Apple passado direto (v24), um compute
+// longo em HIGH (1) deixou um canal KMD_NORMAL do WindowServer (indice 12) sem andar: checkGPUProgress da Apple ->
+// GPURestartSkipped -> WindowServer preso (watchdog 00:21:50). Agora so duas faixas: Apple 0 (WindowServer, display,
+// trabalho curto) -> HIGH (1); 1, 2 e 3 -> KMD_NORMAL (2). Nada longo fica acima de outro contexto.
+static uint32_t g15PrioMap(uint32_t a) {return a==0?1U:2U;}
 static bool g15PrioOn() {static int v=-1;if(v<0){v=checkKernelArgument("-xeguc-prio")?1:0;g15PrioSt[0]=static_cast<uint32_t>(v);}return v!=0;}
 static G15E4Ctx g15E4Tab[g15E4TabN] {};
 static uint64_t g15E4Ids[g15E4IdN/64] {};
@@ -1940,15 +1945,15 @@ static void g15E4Run(G15E4Ctx *e,uint32_t tail) {
   g15E4Send(reg,12);
   // politicas do i915 (guc_context_policy_init_v70): prioridade KMD_NORMAL 2, quantum 1 ms, preempcao 640 ms, slpc 0
   // v24: com -xeguc-prio, a prioridade da Apple (hc+0x78)
-  const uint32_t pri=g15PrioOn()?(reinterpret_cast<const uint8_t *>(e->hc)[0x78]&3):2;
-  if(g15PrioOn()){++g15PrioSt[1+pri];if(s[15] && e->pid==s[15])++g15PrioSt[6+pri];}
+  const uint32_t apr=g15PrioOn()?(reinterpret_cast<const uint8_t *>(e->hc)[0x78]&3):2, pri=g15PrioOn()?g15PrioMap(apr):2;
+  if(g15PrioOn()){++g15PrioSt[1+apr];if(s[15] && e->pid==s[15])++g15PrioSt[6+apr];}
   e->pr=static_cast<uint8_t>(pri+1);
   uint32_t pol[10] {0x100B,e->id,(0x2003U<<16)|1,pri,(0x2001U<<16)|1,g15E6Pol(0),(0x2002U<<16)|1,g15E6Pol(1),(0x2005U<<16)|1,0};
   g15E4Send(pol,10);
   e->st=1;
  }
  else if(g15PrioOn()) {   // v24: a Apple trocou a prioridade (setPriority) depois do registro
-  const uint32_t pri=reinterpret_cast<const uint8_t *>(e->hc)[0x78]&3;
+  const uint32_t pri=g15PrioMap(reinterpret_cast<const uint8_t *>(e->hc)[0x78]&3);
   if(e->pr!=pri+1) {
    const uint32_t up[4] {0x100B,e->id,(0x2003U<<16)|1,pri};
    g15E4Send(up,4); ++g15PrioSt[5];
