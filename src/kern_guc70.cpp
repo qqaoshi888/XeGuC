@@ -911,9 +911,18 @@ static uint64_t g15E3Action(void *,const uint32_t *a,uint32_t n,int,uint32_t *re
 // lrc_descriptor | CTX_DESC_FORCE_RESTORE e guc_lrc_desc_v70 usa ce->lrc.lrca). Sem lite restore: o vol14 do TGL tem trava do CS
 // na transicao ativo->ocioso com lite restore pendente + preempcao para outro contexto. -wex-g15-guc70-nofr tira.
 static int g15ForceRestore=-1; static uint32_t g15FrN=0;
+static bool g15FrOn() {if(g15ForceRestore<0)g15ForceRestore=checkKernelArgument("-wex-g15-guc70-nofr")?0:1;return g15ForceRestore!=0;}
+// v25 (14/12, XeGuC PR #4 item 1, @moliyu): force restore e lite restore nao ficam ligados juntos. O i915 usa so o
+// force restore (lrc_update_regs devolve o descritor com CTX_DESC_FORCE_RESTORE), o Xe so o lite (GUC_CTL_ENABLE_LITE_
+// RESTORE). Desde a v8h28 o XeGuC ligava os dois. Padrao agora como o i915: force 1, lite 0. -wex-g15-guc70-nofr = modo Xe
+// (force 0, lite 1); -wex-g15-guc70-lite forca o lite; -wex-g15-guc70-nolite desliga o lite (vence o -lite).
+static bool g15LiteOn() {
+ if(checkKernelArgument("-wex-g15-guc70-nolite"))return false;
+ if(checkKernelArgument("-wex-g15-guc70-lite"))return true;
+ return !g15FrOn();
+}
 static inline uint32_t g15HwLrca(uint32_t d0) {
- if(g15ForceRestore<0)g15ForceRestore=checkKernelArgument("-wex-g15-guc70-nofr")?0:1;
- if(!g15ForceRestore)return d0;
+ if(!g15FrOn())return d0;
  __atomic_add_fetch(&g15FrN,1,__ATOMIC_RELAXED); return d0|4U;
 }
 // 1o submitWorkItem(this, ukId, SGfxContextDescriptor&, IGHwCsType, r8, r9, tail): descritor dw0 = LRCA GGTT | flags
@@ -2999,7 +3008,9 @@ static void g15Ads70Build(void *guc,volatile uint8_t *mmio) {
  // v8h28 (03/12): FEATURE como o Xe (guc_ctl_feature_flags) e o driver Intel do Windows nesta maquina (SOFT_SCRATCH_3 =
  // 0x0100003E): ENABLE_LITE_RESTORE (bit 4; o Xe liga sempre) e DISABLE_MULTI_QUEUE (bit 24; o Xe liga no GuC < 70.66, o
  // nosso e 70.49.5). Sem SLPC (governador proprio). -wex-g15-guc70-nolite / -wex-g15-guc70-multiq desligam cada um.
- prm[2]=(checkKernelArgument("-wex-g15-guc70-nolite")?0U:(1U<<4))|(checkKernelArgument("-wex-g15-guc70-multiq")?0U:(1U<<24));
+ prm[2]=(g15LiteOn()?(1U<<4):0U)|(checkKernelArgument("-wex-g15-guc70-multiq")?0U:(1U<<24));   // v25: lite so sem force restore
+ { uint32_t rs[2] {g15FrOn()?1U:0U,g15LiteOn()?1U:0U};
+   IORegistryEntry::getRegistryRoot()->setProperty("G15Guc70Restore",rs,sizeof(rs)); }   // v25: [force restore, lite restore]
  if(g15Slpc())prm[2]|=1U<<2;                                    // SLPC (04/12): GUC_CTL_ENABLE_SLPC, como o Windows
  prm[3]=0;                                                      // DEBUG: verbosidade baixa, log ligado
  prm[4]=(base>>12)<<1;                                          // ADS

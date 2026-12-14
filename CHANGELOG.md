@@ -5,6 +5,14 @@ each one is checked byte for byte before it is used.
 
 ## [Unreleased]
 
+### Changed
+- Force restore and lite restore are no longer enabled together (PR #4 item 1, thanks @moliyu). Since v8h28 XeGuC set
+  both `CTX_DESC_FORCE_RESTORE` in the context descriptor and `GUC_CTL_ENABLE_LITE_RESTORE` in the GuC control params;
+  i915 uses only force restore and Xe only lite restore. Default is now i915's (force 1, lite 0).
+  `-wex-g15-guc70-nofr` gives Xe's (force 0, lite 1), `-wex-g15-guc70-lite` forces lite on, `-wex-g15-guc70-nolite`
+  still turns it off. `G15Guc70Restore` = [force, lite]. moliyu's result on UHD 770 (0x4680, two displays, lite off):
+  watchdog stalls from 62 stalls / 119 kicks in 36 min to 0 in 235k submissions.
+
 ## [0.2.0-beta.3] - 2026-12-13
 
 ### Fixed
