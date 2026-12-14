@@ -1000,7 +1000,12 @@ static void g15PrioRec(uint32_t pid,uint32_t apr,uint32_t cls,uint32_t id) {
 // longo em HIGH (1) deixou um canal KMD_NORMAL do WindowServer (indice 12) sem andar: checkGPUProgress da Apple ->
 // GPURestartSkipped -> WindowServer preso (watchdog 00:21:50). Agora so duas faixas: Apple 0 (WindowServer, display,
 // trabalho curto) -> HIGH (1); 1, 2 e 3 -> KMD_NORMAL (2). Nada longo fica acima de outro contexto.
-static uint32_t g15PrioMap(uint32_t a) {return a==0?1U:2U;}
+// v26 (14/12): -xeguc-prio4 volta as quatro faixas da v24 (valor da Apple direto), para testar junto com a promocao
+// automatica do GuC (xeguc-dpc): com ela curta, um contexto parado numa faixa baixa sobe sozinho antes do vigia da Apple.
+static uint32_t g15PrioMap(uint32_t a) {
+ static int four=-1; if(four<0)four=checkKernelArgument("-xeguc-prio4")?1:0;
+ return four?a:(a==0?1U:2U);
+}
 static bool g15PrioOn() {static int v=-1;if(v<0){v=checkKernelArgument("-xeguc-prio")?1:0;g15PrioSt[0]=static_cast<uint32_t>(v);}return v!=0;}
 static G15E4Ctx g15E4Tab[g15E4TabN] {};
 static uint64_t g15E4Ids[g15E4IdN/64] {};
@@ -2918,7 +2923,12 @@ static void g15Ads70Build(void *guc,volatile uint8_t *mmio) {
  const uint32_t base=static_cast<uint32_t>(gva);
  auto b=reinterpret_cast<G15GucAdsBlob70 *>(va);
  // politicas globais (guc_policies_init): reset de motor ligado
- b->policies.dpc_promote_time=500000; b->policies.max_num_work_items=15; b->policies.global_flags=0; b->policies.is_valid=1;
+ // v26 (14/12): dpc_promote_time = tempo (us) em que o GuC promove sozinho um trabalho parado numa faixa de prioridade
+ // baixa (o i915 usa 500 ms). Com o -xeguc-prio as faixas sao estritas; xeguc-dpc=<us> (1 ms a 5 s) encurta a espera
+ // para nada ficar parado ate o checkGPUProgress da Apple. G15Guc70Dpc = valor usado.
+ uint32_t dpc=500000; { uint32_t v=0; if(PE_parse_boot_argn("xeguc-dpc",&v,sizeof(v)) && v>=1000 && v<=5000000)dpc=v; }
+ IORegistryEntry::getRegistryRoot()->setProperty("G15Guc70Dpc",&dpc,sizeof(dpc));
+ b->policies.dpc_promote_time=dpc; b->policies.max_num_work_items=15; b->policies.global_flags=0; b->policies.is_valid=1;
  // motores: fusivel 0x9140 (bits = desligado), ADL-S tem VCS0/VCS2 e VECS0; A78B: VCS0, VECS0
  uint32_t vd=1,ve=1,dbs=0;
  if(mmio) {

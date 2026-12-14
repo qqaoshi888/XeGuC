@@ -13,6 +13,12 @@ each one is checked byte for byte before it is used.
   still turns it off. `G15Guc70Restore` = [force, lite]. moliyu's result on UHD 770 (0x4680, two displays, lite off):
   watchdog stalls from 62 stalls / 119 kicks in 36 min to 0 in 235k submissions.
 
+### Added
+- `xeguc-dpc=<us>` (1 ms to 5 s): GuC 70 `dpc_promote_time`, the time after which the GuC promotes work left waiting in
+  a lower priority band (default 500 ms, as i915). `G15Guc70Dpc` shows the value in use.
+- `-xeguc-prio4`: with `-xeguc-prio`, use Apple's four priorities as GuC bands (0 KMD_HIGH, 1 HIGH, 2 KMD_NORMAL,
+  3 NORMAL) instead of the default two (Apple 0 -> HIGH, rest -> KMD_NORMAL). For testing with a short `xeguc-dpc`.
+
 ## [0.2.0-beta.3] - 2026-12-13
 
 ### Fixed
