@@ -968,9 +968,19 @@ __attribute__((noreturn,noinline)) static void g15E3Submit(void *,uint32_t uk,co
 // IGHardwareContext::free antes de soltar a LRC) -> invalidateTLB da Apple (MMIO 0xCEE8) + MODE_SET disable/MODE_DONE +
 // DEREGISTER_CONTEXT/DONE (guc_lrc_desc_unpin exige o contexto desligado). LRCA mudou no mesmo hc -> idem antes do novo
 // registro. Tudo sob um IOLock (o submitWorkItem original ja bloqueia com thread_block). Qualquer falha panica com o estado.
-struct G15E4Ctx {uint64_t hc; uint32_t lrc; uint16_t id; uint8_t cls, st; volatile uint32_t *cpu; uint32_t d0, sh, pid, ts; int16_t ownIdx; uint32_t ownSent;};   // v8h5: ts = segundo do ultimo envio   // etapa 8: pid do ultimo envio (proc_selfpid)
+struct G15E4Ctx {uint64_t hc; uint32_t lrc; uint16_t id; uint8_t cls, st; volatile uint32_t *cpu; uint32_t d0, sh, pid, ts; int16_t ownIdx; uint32_t ownSent; uint8_t pr;};   // v8h5: ts = segundo do ultimo envio   // etapa 8: pid do ultimo envio (proc_selfpid)
    // etapa 7 v2: sh = head da imagem na ultima recuperacao (1 = nenhum)   // etapa 7: d0 = dw0 do descritor (re-registro); st 5 = a registrar   // st: 0 vazio, 1 registrado, 3 ligado; cpu = LRC
 static constexpr uint32_t g15E4TabN=8192, g15E4IdN=4096;
+// v24 (14/12): prioridade da Apple no GuC 70. O IGAccelCommandQueue::setPriority (Metal) grava em hc+0x78 a prioridade
+// do contexto (IGHardwareContext::updateSchedPriority; tabela 0x103030200: fila 0..5 -> 0,2,3,3,1,0), na mesma codificacao
+// do GuC da Intel (UK_GEN11_CONTEXT_PRIORITY = GUC_CLIENT_PRIORITY: 0 KMD_HIGH, 1 HIGH, 2 KMD_NORMAL, 3 NORMAL); o
+// IGGuC::push a manda ao firmware da Apple (flags bits 16-20). Ate a v23 todo contexto ia ao GuC 70 como KMD_NORMAL (2):
+// o WindowServer disputava o RCS de igual com o compute (animacoes lentas com Vision). -xeguc-prio liga: registro com a
+// prioridade de hc+0x78 e, se ela muda, UPDATE_CONTEXT_POLICIES (0x100B) so com o KLV 0x2003 (como o i915 em
+// guc_context_set_prio). e->pr = prioridade enviada + 1 (0 = nenhuma). G15Guc70Prio: 0 ligado, 1-4 registros por
+// prioridade, 5 trocas enviadas, 6-9 registros do WindowServer por prioridade, 10 ultima troca (id<<8|de<<4|para).
+static uint32_t g15PrioSt[12] {};
+static bool g15PrioOn() {static int v=-1;if(v<0){v=checkKernelArgument("-xeguc-prio")?1:0;g15PrioSt[0]=static_cast<uint32_t>(v);}return v!=0;}
 static G15E4Ctx g15E4Tab[g15E4TabN] {};
 static uint64_t g15E4Ids[g15E4IdN/64] {};
 static IOLock *g15E4Lock {};
@@ -1929,9 +1939,21 @@ static void g15E4Run(G15E4Ctx *e,uint32_t tail) {
   if(g15SLOn())g15SLAdd(13,0xFF,gc,d0,e->id,e->pid,0);   // v8e
   g15E4Send(reg,12);
   // politicas do i915 (guc_context_policy_init_v70): prioridade KMD_NORMAL 2, quantum 1 ms, preempcao 640 ms, slpc 0
-  uint32_t pol[10] {0x100B,e->id,(0x2003U<<16)|1,2,(0x2001U<<16)|1,g15E6Pol(0),(0x2002U<<16)|1,g15E6Pol(1),(0x2005U<<16)|1,0};
+  // v24: com -xeguc-prio, a prioridade da Apple (hc+0x78)
+  const uint32_t pri=g15PrioOn()?(reinterpret_cast<const uint8_t *>(e->hc)[0x78]&3):2;
+  if(g15PrioOn()){++g15PrioSt[1+pri];if(s[15] && e->pid==s[15])++g15PrioSt[6+pri];}
+  e->pr=static_cast<uint8_t>(pri+1);
+  uint32_t pol[10] {0x100B,e->id,(0x2003U<<16)|1,pri,(0x2001U<<16)|1,g15E6Pol(0),(0x2002U<<16)|1,g15E6Pol(1),(0x2005U<<16)|1,0};
   g15E4Send(pol,10);
   e->st=1;
+ }
+ else if(g15PrioOn()) {   // v24: a Apple trocou a prioridade (setPriority) depois do registro
+  const uint32_t pri=reinterpret_cast<const uint8_t *>(e->hc)[0x78]&3;
+  if(e->pr!=pri+1) {
+   const uint32_t up[4] {0x100B,e->id,(0x2003U<<16)|1,pri};
+   g15E4Send(up,4); ++g15PrioSt[5];
+   g15PrioSt[10]=(static_cast<uint32_t>(e->id)<<8)|((e->pr?e->pr-1U:0xFU)<<4)|pri; e->pr=static_cast<uint8_t>(pri+1);
+  }
  }
  // Etapa 5: MODE_SET enable e SCHED_CONTEXT como FAST_REQUEST (__guc_add_request do i915: o MODE_DONE do enable chega
  // depois, pelo leitor; o H2G e em ordem, entao um SCHED_CONTEXT logo atras ja vale). -wex-g15-guc70-e4req = REQUEST.
@@ -2240,7 +2262,7 @@ static bool g15E4Tick() {
   IORegistryEntry::getRegistryRoot()->setProperty("G15Guc70Capture",cap,32+g15CapLen);}
  IORegistryEntry::getRegistryRoot()->setProperty("G15Guc70V8h",g15V8HSt,sizeof(g15V8HSt));
  IORegistryEntry::getRegistryRoot()->setProperty("G15Guc70V8hFast",g15V8hFastSt,sizeof(g15V8hFastSt));
- if(g15M3On()){g15M3St[0]=1;g15M3St[12]=g15V8C[9];IORegistryEntry::getRegistryRoot()->setProperty("G15Guc70M3",g15M3St,sizeof(g15M3St));IORegistryEntry::getRegistryRoot()->setProperty("G15M3Seg",g15SegSt,sizeof(g15SegSt));IORegistryEntry::getRegistryRoot()->setProperty("G15M3H2GTol",&g15E4St[28],3*sizeof(uint32_t));
+ if(g15M3On()){g15M3St[0]=1;g15M3St[12]=g15V8C[9];IORegistryEntry::getRegistryRoot()->setProperty("G15Guc70M3",g15M3St,sizeof(g15M3St));if(g15PrioSt[0])IORegistryEntry::getRegistryRoot()->setProperty("G15Guc70Prio",g15PrioSt,sizeof(g15PrioSt));IORegistryEntry::getRegistryRoot()->setProperty("G15M3Seg",g15SegSt,sizeof(g15SegSt));IORegistryEntry::getRegistryRoot()->setProperty("G15M3H2GTol",&g15E4St[28],3*sizeof(uint32_t));
   const uint32_t sn=__atomic_load_n(&g15M3SnN,__ATOMIC_ACQUIRE);
   if(sn!=g15M3SnPub){g15M3SnPub=sn; IORegistryEntry::getRegistryRoot()->setProperty("G15Guc70M3Snap",g15M3Snap,sizeof(g15M3Snap));
    IORegistryEntry::getRegistryRoot()->setProperty("G15Guc70M3SnapN",&g15M3SnPub,sizeof(g15M3SnPub));}
@@ -4638,7 +4660,7 @@ static bool g15E7Full() {
    if(!g15E8Pending(&e))continue;   // sem trabalho: registra no proximo envio
    const uint32_t reg[12] {0x4502,1,e.id,e.cls,1,0,0,0,0,0,g15HwLrca(e.d0),0};
    g15E4Send(reg,12);
-   uint32_t pol[10] {0x100B,e.id,(0x2003U<<16)|1,2,(0x2001U<<16)|1,g15E6Pol(0),(0x2002U<<16)|1,g15E6Pol(1),(0x2005U<<16)|1,0};
+   uint32_t pol[10] {0x100B,e.id,(0x2003U<<16)|1,e.pr?e.pr-1U:2U,(0x2001U<<16)|1,g15E6Pol(0),(0x2002U<<16)|1,g15E6Pol(1),(0x2005U<<16)|1,0};
    g15E4Send(pol,10);
    e.st=1; ++g15E7[13];
    g15E7Enable(&e);
@@ -4664,7 +4686,7 @@ static void g15E8Resync() {
   if(!g15E8Pending(&e))continue;
   const uint32_t reg[12] {0x4502,1,e.id,e.cls,1,0,0,0,0,0,g15HwLrca(e.d0),0};
   g15E4Send(reg,12);
-  uint32_t pol[10] {0x100B,e.id,(0x2003U<<16)|1,2,(0x2001U<<16)|1,g15E6Pol(0),(0x2002U<<16)|1,g15E6Pol(1),(0x2005U<<16)|1,0};
+  uint32_t pol[10] {0x100B,e.id,(0x2003U<<16)|1,e.pr?e.pr-1U:2U,(0x2001U<<16)|1,g15E6Pol(0),(0x2002U<<16)|1,g15E6Pol(1),(0x2005U<<16)|1,0};
   g15E4Send(pol,10);
   e.st=1; g15E7Enable(&e); ++n;
  }
