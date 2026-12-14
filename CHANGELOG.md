@@ -13,6 +13,14 @@ each one is checked byte for byte before it is used.
   still turns it off. `G15Guc70Restore` = [force, lite]. moliyu's result on UHD 770 (0x4680, two displays, lite off):
   watchdog stalls from 62 stalls / 119 kicks in 36 min to 0 in 235k submissions.
 
+- Scheduler 3, rest of PR #4 (thanks @moliyu): the end-of-context wait (`g15FinWait`, a 2 ms spin under the queue lock)
+  is off by default once force restore and lite restore are no longer both on (`-xeguc-finwait` turns it on,
+  `-xeguc-modo3-nofinwait` off); when on, it runs only for submissions that really go to the GuC (not held, banned or
+  dead) and inside the forcewake of the release path. The watchdog (`G15M3Vigia`) scans the queue in RAM first (no
+  forcewake or MMIO while nothing is pending), checks every 50 ms while work is pending and confirms a stall over a
+  25 ms window (same ring start/head and the same context LRC head) before kicking, instead of 2 x 250 ms. Policy in
+  `src/kern_m3_lite_restore_policy.hpp`, host tests in `tests/test_m3_lite_restore_policy.cpp` (moliyu's files).
+
 ### Added
 - `xeguc-dpc=<us>` (1 ms to 5 s): GuC 70 `dpc_promote_time`, the time after which the GuC promotes work left waiting in
   a lower priority band (default 500 ms, as i915). `G15Guc70Dpc` shows the value in use.
