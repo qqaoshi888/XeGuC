@@ -5190,6 +5190,7 @@ static void g15M3oVigFire(thread_call_param_t,thread_call_param_t) {
   if(kickedNow || !g15M3oVigLastPubNs || (nowNs-g15M3oVigLastPubNs)>=2000000000ULL) {
    g15M3oVigLastPubNs=nowNs;
    IORegistryEntry::getRegistryRoot()->setProperty("G15M3Vigia",g15M3oVig,sizeof(g15M3oVig));
+   if(g15PushSt[0])g15PushPub();   // v28b: G15M3Push sempre visivel (antes so aparecia num envio lento)
   }
  }
  uint64_t dl; clock_interval_to_deadline(nextMs,kMillisecondScale,&dl); thread_call_enter_delayed(g15M3oVigCall,dl);
