@@ -26,7 +26,7 @@ Comum aos dois: SLPC 300-1450 MHz, power gating de mídia, Metal, vídeo (Safari
 
 - Lilu 1.6.4 ou mais novo.
 - WhateverXe com suporte ao XeGuC, de [rodgod-rr/WhateverXe](https://github.com/rodgod-rr/WhateverXe), ramo `modo3-oficial` (serve para os dois escalonadores; o `g15-guc70` só para o 4). O WhateverXe oficial ainda não suporta o XeGuC.
-- Pacote WhateverXe Graphics 0.4.4 ou 0.4.6. Para computação Metal (Vision, Texto ao Vivo) no escalonador 3, também a camada G15 de [rodgod-rr/WhateverXe-Graphics](https://github.com/rodgod-rr/WhateverXe-Graphics), ramo `g15` (prefetch da binding table, STATE_BASE_ADDRESS do compute em todo despacho e invalidação dos caches de estado: as correções dos CAT sob computação pesada; rode `sudo bash g15/tools/aplicar.sh`).
+- Pacote WhateverXe Graphics 0.4.4 ou 0.4.6. Para computação Metal (Vision, Texto ao Vivo) no escalonador 3, também a camada G15 de [rodgod-rr/WhateverXe-Graphics](https://github.com/rodgod-rr/WhateverXe-Graphics), ramo `g15` (prefetch da binding table, invalidação dos caches de estado depois do STATE_BASE_ADDRESS do compute e despacho fora de ordem do MPS desligado: as correções dos CAT sob computação pesada; rode `sudo bash g15/tools/aplicar.sh`).
 - **Sem** `-disablegfxfirmware` nos boot-args.
 
 ## Instalação
@@ -34,15 +34,15 @@ Comum aos dois: SLPC 300-1450 MHz, power gating de mídia, Metal, vídeo (Safari
 1. Baixe o zip em [Releases](https://github.com/rodgod-rr/XeGuC/releases) (ou em `dist/`).
 2. Copie `XeGuC.kext` e `XeGuCFirmware.kext` para `EFI/OC/Kexts`.
 3. No `config.plist` → `Kernel` → `Add`, depois do Lilu e do WhateverXe: `XeGuC.kext` e depois `XeGuCFirmware.kext`.
-4. Tire o `-disablegfxfirmware` dos boot-args. Para o escalonador 3, ponha `-xeguc-modo3 -xeguc-nogucrc`.
+4. Tire o `-disablegfxfirmware` dos boot-args. Para o escalonador 3, ponha `-xeguc-modo3 -xeguc-nogucrc -xeguc-prio`.
 5. Reinicie e confira:
 
 ```
-ioreg -l -d1 -w0 | grep -oE '"(XeGuC|G15Guc70|G15Sched4|G15M3Vigia)" = [^,}]{0,60}'
+ioreg -l -d1 -w0 | grep -oE '"(XeGuC|G15Guc70|G15Sched4|G15M3Vigia|G15Guc70Prio)" = [^,}]{0,60}'
 sysctl debug.g15g70slpc_info
 ```
 
-Esperado: `"XeGuC" = "Swapped70 70.49.5 (wait 0 ms)"`, `"G15Guc70" = "External"`, SLPC `RUNNING`. No escalonador 3, `G15Sched4` mostra `Requested3` e o segundo valor do `G15M3Vigia` (travas) deve ficar em 0.
+Esperado: `"XeGuC" = "Swapped70 70.49.5 (wait 0 ms)"`, `"G15Guc70" = "External"`, SLPC `RUNNING`. No escalonador 3, `G15Sched4` mostra `Requested3` e o segundo valor do `G15M3Vigia` (travas) deve ficar em 0; com `-xeguc-prio`, o primeiro valor do `G15Guc70Prio` é 1.
 
 ## Boot-args
 
@@ -59,8 +59,11 @@ Só no escalonador 3:
 | Boot-arg | Efeito |
 |---|---|
 | `xeguc-modo3-panicn=N` | panic com o estado da fila e dos motores no N-ésimo `eventTimeout` da Apple (padrão 0 = nunca; use 3 para reportar uma trava) |
-| `-xeguc-modo3-nofinwait` | sem a espera (até 2 ms) de o contexto de render anterior fechar antes de um envio |
-| `-xeguc-modo3-novigia` | sem a vigia de 250 ms que religa um contexto parado com o motor ocioso |
+| `-xeguc-prio` | prioridade dos contextos da Apple no GuC 70 em duas faixas (Apple 0 -> HIGH, o resto -> KMD_NORMAL): o WindowServer fica fluido sob computação; recomendado |
+| `-xeguc-prio4` | com `-xeguc-prio`, as quatro prioridades da Apple em quatro faixas do GuC (teste) |
+| `xeguc-dpc=<us>` | tempo até o GuC promover trabalho esperando numa faixa mais baixa (1 ms a 5 s, padrão 500 ms) |
+| `-xeguc-finwait` | espera (até 2 ms) o contexto de render anterior fechar antes de um envio (desligada por padrão desde a beta 4) |
+| `-xeguc-modo3-novigia` | sem a vigia (50 ms com trabalho pendente, confirmação em 25 ms) que religa um contexto parado com o motor ocioso |
 | `-xeguc-modo3-noslotflush` | leitura do slot de stamp sem `clflush` |
 | `wexg15gucpt=<us>` | prazo de preempção do GuC por contexto (padrão 5 s no escalonador 3, 640 ms no 4); com 640 ms os walkers longos do compute eram resetados |
 | `-xeguc-h2gstrict` | panic quando o GuC recusa um mode-set ou deregister de um contexto que ele não conhece mais depois de uma recuperação (padrão: conta e segue) |
@@ -95,6 +98,13 @@ DEPS=/caminho/das/deps bash build.sh
 ```
 
 `DEPS` tem o [MacKernelSDK](https://github.com/acidanthera/MacKernelSDK) e um build do `Lilu.kext`. Saída em `build/`. Mudanças por versão: [CHANGELOG.md](CHANGELOG.md).
+
+## Contribuidores
+
+- [@moliyu](https://github.com/moliyu): fastv8h, a correção da recuperação de contexto travado em `RING_HEAD == RING_TAIL`, o relato do falso panic da vigia do `0xC000`, a análise de force/lite restore e o resto da XeGuC#4 (espera de fim de contexto, vigia); testes na ADL-S UHD 770 (WhateverXe#294).
+- [@wh41ev3r](https://github.com/wh41ev3r): escalonador 3 na TGL Iris Xe (9A49), o relato do panic ao acordar e a análise dele (XeGuC#3).
+- [@lymzzyh](https://github.com/lymzzyh): o relato do limite de 4 KB do Lilu com o XeGuC (WhateverXe#294).
+- [@b00t0x](https://github.com/b00t0x): WhateverXe e WhateverXe Graphics, base do XeGuC.
 
 ## Firmware e licença
 

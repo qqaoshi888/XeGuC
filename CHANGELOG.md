@@ -5,6 +5,10 @@ each one is checked byte for byte before it is used.
 
 ## [Unreleased]
 
+## [0.2.0-beta.4] - 2026-12-15
+
+Recommended boot-args on scheduler 3: `-xeguc-modo3 -xeguc-nogucrc -xeguc-prio`.
+
 ### Changed
 - Force restore and lite restore are no longer enabled together (PR #4 item 1, thanks @moliyu). Since v8h28 XeGuC set
   both `CTX_DESC_FORCE_RESTORE` in the context descriptor and `GUC_CTL_ENABLE_LITE_RESTORE` in the GuC control params;
@@ -22,6 +26,12 @@ each one is checked byte for byte before it is used.
   `src/kern_m3_lite_restore_policy.hpp`, host tests in `tests/test_m3_lite_restore_policy.cpp` (moliyu's files).
 
 ### Added
+- `-xeguc-prio` (scheduler 3): Apple's context priority (`IGAccelCommandQueue::setPriority`, `hc+0x78`) goes to
+  GuC 70, at registration and on change (`UPDATE_CONTEXT_POLICIES` with KLV 0x2003, as i915). Two bands: Apple 0 ->
+  HIGH, the rest -> KMD_NORMAL. Before, every context was KMD_NORMAL and WindowServer shared the render engine evenly
+  with compute (slow animations under Vision). `G15Guc70Prio` counts registrations and changes per priority;
+  `G15Guc70PrioList` lists pid, Apple priority, class and id of the priority 0/1 contexts. Result here, 5 Vision jobs
+  ~10 min: 0 CAT, 0 resets, fluid desktop.
 - `xeguc-dpc=<us>` (1 ms to 5 s): GuC 70 `dpc_promote_time`, the time after which the GuC promotes work left waiting in
   a lower priority band (default 500 ms, as i915). `G15Guc70Dpc` shows the value in use.
 - `-xeguc-prio4`: with `-xeguc-prio`, use Apple's four priorities as GuC bands (0 KMD_HIGH, 1 HIGH, 2 KMD_NORMAL,
