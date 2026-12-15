@@ -854,13 +854,19 @@ static bool g15Ct70Recv(uint32_t fence,uint32_t *resp,uint32_t &rn) {
 // Poe uma mensagem HXG (tipo 0 REQUEST ou 2 FAST_REQUEST) no H2G (descritor +0: head do GuC, tail nosso, status; buffer
 // +0x1000, 1024 dw) com creditos (espaco = head - tail - 1) e toca a campainha. waitUs = quanto esperar por espaco
 // (lendo o G2H enquanto isso). Devolve o fence ou 0x10001 sem espaco.
+// v28 (15/12): os prazos contavam voltas (us += 10), nao tempo; com MMIO lento (GT travada, forcewake sem ack) cada volta
+// leva muito mais que 10 us e "1 s" virava minutos (WindowServer preso no envio, watchdog da Apple). Agora tambem pelo
+// relogio (g15E8Now).
+static volatile uint32_t g15OpCur {};   // v28: ultima operacao no H2G (1 put, 2 espera da resposta, 3 espera de G2H) << 24 | acao
 static uint32_t g15Ct70Put(const uint32_t *a,uint32_t n,uint32_t type,uint32_t waitUs) {
  auto c=g15Guc70CtbVa; volatile uint32_t *d=c, *b=c+0x1000/4; constexpr uint32_t SZ=0x1000/4;
- const uint32_t t0=g15Ct70Tail;
+ const uint32_t t0=g15Ct70Tail; uint64_t tn=0;
+ g15OpCur=(1U<<24)|(a[0]&0xFFFF);
  for(uint32_t us=0;;us+=10) {
   g15Clf(d); __asm__ volatile("mfence":::"memory");
   if(((d[0]+SZ-t0-1)%SZ)>=n+1)break;
   if(us>=waitUs)return 0x10001;
+  if(!tn)tn=g15E8Now(); else if(g15E8Now()-tn>=static_cast<uint64_t>(waitUs)*1000ULL)return 0x10001;
   if(g15E7Dead)return 0x10002;   // etapa 7: GuC parado, o H2G nao anda ate a recarga
   uint32_t dummy[4],rn=0; g15Ct70Recv(0x10000,dummy,rn); IODelay(10);
  }
@@ -879,8 +885,9 @@ static uint32_t g15Ct70Send(const uint32_t *a,uint32_t n,uint32_t *resp,uint32_t
  const uint32_t fence=g15Ct70Put(a,n,0,0);
  us=0;
  if(fence>=0x10000)return 1;
- uint32_t rn=0;
- for(;us<1000000;us+=10){if(g15Ct70Recv(fence,resp,rn))return resp[0];IODelay(10);}
+ uint32_t rn=0; const uint64_t tn=g15E8Now();
+ g15OpCur=(2U<<24)|(a[0]&0xFFFF);
+ for(;us<1000000;us+=10){if(g15Ct70Recv(fence,resp,rn))return resp[0];if(g15E8Now()-tn>=1000000000ULL)break;IODelay(10);}   // v28
  return 2;
 }
 static bool g15E8ReloadBegin(uint32_t k);
@@ -1026,6 +1033,28 @@ static uint32_t g15E4St[32] {};
 // (IGWorkQueueAk), marca o acesso do buffer da fila (accel+0x380 vtable 0x1d0) e toca o doorbell: tudo so do firmware
 // da Apple. Devolve true como o original.
 static uint64_t g15E4Submit(void *,uint32_t uk,const uint32_t *desc,uint32_t cs,uint32_t r8,uint32_t r9,uint32_t tail);
+// v28 (15/12): WindowServer preso (rodando no kernel, 40 s sem checkin) dentro do envio do modo 3 depois do despertar e
+// de a tela apagar/voltar, sem panic (nenhum stamp pendente para o eventTimeout). O envio agora e cronometrado: g15PushT0
+// (ns, 0 = nenhum em curso) e g15PushStage. A vigia confere ANTES de pegar a trava da fila: envio em curso ha mais de
+// xeguc-pushpanic ms (padrao 2000, 0 desliga) = panic com o estado. G15M3Push: 0 envios, 1 maior (us), 2 lentos (>100 ms),
+// 3 ultimo lento (us), 4 etapa do ultimo lento, 5 conferencias do GuC, 6 GuC sem READY achado (recarga pedida),
+// 7 ultimo c000 conferido.
+static volatile uint64_t g15PushT0 {}; static volatile uint32_t g15PushStage {}; static uint32_t g15PushSt[8] {};
+static uint64_t g15PushLive {};
+static uint32_t g15GsConfirm(uint32_t raw,bool stopOnBusy);
+static void g15PushPub() {IORegistryEntry::getRegistryRoot()->setProperty("G15M3Push",g15PushSt,sizeof(g15PushSt));}
+// Com o forcewake do envio ja tomado: no maximo a cada 500 ms confere se o GuC 70 esta READY; sem READY (confirmado com
+// forcewake proprio) = GuC parado: pede a recuperacao completa (etapa 7) em vez de deixar o envio esperar um GuC morto.
+static void g15PushLiveCheck() {
+ if(!g15HangMmio || g15E7Dead || checkKernelArgument("-xeguc-nolivecheck"))return;
+ const uint64_t now=g15E8Now(); if(now-g15PushLive<500000000ULL)return; g15PushLive=now;
+ ++g15PushSt[5];
+ const uint32_t raw=*reinterpret_cast<volatile uint32_t *>(g15HangMmio+0xC000); g15PushSt[7]=raw;
+ if(((raw>>8)&0xFF)==0xF0)return;
+ const uint32_t c=g15GsConfirm(raw,true); g15PushSt[7]=c;
+ if(((c>>8)&0xFF)==0xF0 || g15E7Busy)return;
+ ++g15PushSt[6]; g15E7Dead=1; __atomic_or_fetch(&g15E7Want,0x10U,__ATOMIC_RELAXED); g15E7Trig=8; g15E7Kick(0,8); g15PushPub();
+}
 static bool g15M3oPush(void *igguc,uint8_t *ctx,uint32_t tail,uint32_t,bool,bool) {
  auto hw=static_cast<uint8_t *>(g15M3oHw);
  auto accel=igguc?*reinterpret_cast<uint8_t **>(static_cast<uint8_t *>(igguc)+0x10):nullptr;
@@ -1039,9 +1068,16 @@ static bool g15M3oPush(void *igguc,uint8_t *ctx,uint32_t tail,uint32_t,bool,bool
  const uint32_t r9=q?*reinterpret_cast<uint32_t *>(q+0x44):0;
  __atomic_add_fetch(&g15M3oSt[8],1,__ATOMIC_RELAXED);
  g15M3oSt[10]=(idx&0xFF)|(cs&0xFF)<<8|(uk&0xFFFF)<<16;
+ const uint64_t pt0=g15E8Now(); g15PushT0=pt0; g15PushStage=1;
  g15M3oAccel=accel; g15M3oWake(true);   // v8: como o ringDoorbell/sendHostToGucMessage da Apple
+ g15PushStage=2; g15PushLiveCheck();
+ g15PushStage=3;
  g15E4Submit(hw,uk,reinterpret_cast<const uint32_t *>(ctx+0x89),cs,idx,r9,tail);
+ g15PushStage=4;
  g15M3oWake(false);
+ const uint64_t dt=(g15E8Now()-pt0)/1000ULL; g15PushT0=0; g15PushStage=0;
+ ++g15PushSt[0]; if(dt>g15PushSt[1])g15PushSt[1]=static_cast<uint32_t>(dt);
+ if(dt>100000){++g15PushSt[2]; g15PushSt[3]=static_cast<uint32_t>(dt); g15PushPub();}
  return true;
 }
 static void g15E4FreeHw(void *guc,const uint8_t *hc);
@@ -1201,7 +1237,8 @@ static void g15HrWait(uint32_t action,uint32_t id) {
  }
 }
 static void g15E4Wait(uint32_t action,uint32_t id) {
- for(uint32_t us=0;us<1000000;us+=10) {
+ const uint64_t tn=g15E8Now(); g15OpCur=(3U<<24)|(action&0xFFFF);   // v28
+ for(uint32_t us=0;us<1000000 && g15E8Now()-tn<1000000000ULL;us+=10) {
   if(g15Ct70Want[2])return;
   uint32_t dummy[4],rn=0; g15Ct70Recv(0x10000,dummy,rn);
   if(g15Ct70Want[2] || g15E7Dead)return;
@@ -5017,7 +5054,8 @@ static mach_vm_address_t g15EvtTimeoutOrg {};
 // 5 MODE_DONE 1 vindos, 6 andaram depois, 7 ids dos 4 primeiros sem resposta (8 bits cada)
 static uint32_t g15M3oPr[8] {};
 static bool g15M3oWaitG2h(uint32_t ms) {
- for(uint32_t us=0;us<ms*1000;us+=10){uint32_t dummy[4],rn=0; g15Ct70Recv(0x10000,dummy,rn); if(g15Ct70Want[2])return true; IODelay(10);}
+ const uint64_t tn=g15E8Now();   // v28: tambem pelo relogio
+ for(uint32_t us=0;us<ms*1000 && g15E8Now()-tn<static_cast<uint64_t>(ms)*1000000ULL;us+=10){uint32_t dummy[4],rn=0; g15Ct70Recv(0x10000,dummy,rn); if(g15Ct70Want[2])return true; IODelay(10);}
  return false;
 }
 static void g15M3oSonda(uint32_t k) {
@@ -5065,6 +5103,24 @@ static uint16_t g15M3oVigKid[16] {}; static uint32_t g15M3oVigKhd[16] {}, g15M3o
 static void g15M3oVigFire(thread_call_param_t,thread_call_param_t) {
  uint32_t nextMs=XEGUCM3LiteVigia::kVigIdlePeriodMs;
  auto m=g15HangMmio;
+ {   // v28: envio preso (antes de pegar a trava da fila, que o envio pode estar segurando)
+  static uint32_t lim=0xFFFFFFFFU; if(lim==0xFFFFFFFFU){uint32_t v=2000; PE_parse_boot_argn("xeguc-pushpanic",&v,sizeof(v)); lim=v;}
+  const uint64_t t0=g15PushT0;
+  if(lim && t0) {
+   const uint64_t dt=g15E8Now()-t0;
+   // durante uma recuperacao (g15E7Busy) o envio espera a trava da fila de proposito: prazo 5x maior
+   if(dt>static_cast<uint64_t>(lim)*(g15E7Busy?5000000ULL:1000000ULL)) {
+    auto c=g15Guc70CtbVa; if(c){g15Clf(c);g15Clf(c+0x200);__asm__ volatile("mfence":::"memory");}
+    auto rr=[&](uint32_t a){return m?*reinterpret_cast<volatile uint32_t *>(m+a):0xDEADBEEFU;};
+    panic("G15 modo3 v28: envio preso %llu ms (etapa %u, op %08x, dead %u busy %u want %x) | c000=%08x fwack gt %08x rd %08x | "
+          "H2G h %x t %x st %x | G2H h %x t %x st %x | ultimo ctx id %x cls %u tail %x | push %u maior %u us lentos %u | "
+          "RCS h %x t %x els %08x | live %u semready %u",
+     dt/1000000ULL,g15PushStage,g15OpCur,g15E7Dead,g15E7Busy,g15E7Want,rr(0xC000),rr(0x130044),rr(0xD84),
+     c?c[0]:0,c?c[1]:0,c?c[2]:0,c?c[0x200]:0,c?c[0x201]:0,c?c[0x202]:0,g15E4St[12],g15E4St[11],g15E4St[10],
+     g15PushSt[0],g15PushSt[1],g15PushSt[2],rr(0x2034),rr(0x2030),rr(0x2234),g15PushSt[5],g15PushSt[6]);
+   }
+  }
+ }
  if(m && !g15E7Dead && g15E4Lock && g15Guc70E4) {
   auto r=[&](uint32_t a){return *reinterpret_cast<volatile uint32_t *>(m+a);};
   auto w=[&](uint32_t a,uint32_t v){*reinterpret_cast<volatile uint32_t *>(m+a)=v;};

@@ -5,6 +5,21 @@ each one is checked byte for byte before it is used.
 
 ## [Unreleased]
 
+### Fixed
+- Scheduler 3: the H2G/G2H waits counted loop turns (`us += 10`) instead of time. With slow MMIO (GT stuck, forcewake
+  without ack) "1 s" could become minutes, holding WindowServer inside the submission until Apple's watchdog restarted
+  the Mac with no panic log. The waits now also stop on the clock.
+
+### Added
+- Scheduler 3 submission watchdog: every `IGGuC::push` is timed; the scheduler-3 watchdog checks, before taking the
+  queue lock, whether a submission has been in progress longer than `xeguc-pushpanic=<ms>` (default 2000, 5x during a
+  recovery, 0 disables) and then panics with the state (stage, last H2G operation, C000, forcewake ack, CTB heads/tails,
+  last context, RCS ring) instead of letting WindowServer hang. `G15M3Push` = submissions, longest (us), slow (>100 ms),
+  last slow, GuC checks, GuC found not READY, last C000.
+- GuC liveness check on submission (at most every 500 ms, under the submission's forcewake): if GuC 70 is not READY
+  (confirmed with forcewake), a full recovery is requested instead of waiting on a dead GuC. `-xeguc-nolivecheck`
+  disables it.
+
 ## [0.2.0-beta.4] - 2026-12-15
 
 Recommended boot-args on scheduler 3: `-xeguc-modo3 -xeguc-nogucrc -xeguc-prio`.
