@@ -1414,13 +1414,15 @@ static void g15ArbFix(const G15E4Ctx *e,uint32_t from,uint32_t to) {
 //   BB_END anda 4 bytes (so se os 2 dw depois do BB_END forem 0 e couber na pagina).
 // -wex-g15-guc70-nosbawa desliga. g15SbaN: 0 batches vistos, 1 reescritos no lugar, 2 reescritos com deslocamento,
 // 3 ja reescritos, 4 outro padrao, 5 PPGTT sem mapa, 6 deslocamento recusado, 7 sem PML4.
+// v29 (16/12, XeGuC#5 @wh41ev3r): o envio (sob a trava da fila) criava ate 5 mapeamentos de kernel por batch (4 niveis
+// do PPGTT + a pagina do batch) com createMappingInTask sem prefault; o 1o acesso cai no vm_fault do pager do
+// descritor fisico. Na #5 (Chromium Helper, Iris Xe) e no travamento daqui de 15/12 o envio ficou girando em
+// kernel_trap -> vm_fault_page segurando a trava: WindowServer preso, watchdog. Agora a leitura fisica e pelo
+// IOMappedRead (mapa fisico do kernel, sem criar mapeamento nem falta de pagina) e so o batch que precisa ser reescrito
+// e mapeado, com prepare + kIOMapPrefault (se o mapeamento nao vem pronto, pula).
 static bool g15SbaRd64(uint64_t pa,uint64_t &v) {   // leitura fisica de 8 bytes (so leitura)
- if(!pa || (pa&7) || pa>=(1ULL<<46))return false;
- auto md=IOMemoryDescriptor::withPhysicalAddress(static_cast<IOPhysicalAddress>(pa&~0xFFFULL),4096,kIODirectionIn);
- if(!md)return false;
- auto m=md->createMappingInTask(kernel_task,0,kIOMapAnywhere|kIOMapReadOnly|kIOMapDefaultCache); md->release();
- if(!m)return false;
- v=*reinterpret_cast<volatile uint64_t *>(m->getVirtualAddress()+(pa&0xFFF)); m->release(); return true;
+ if(!pa || (pa&7) || pa>=(1ULL<<39))return false;
+ v=IOMappedRead64(static_cast<IOPhysicalAddress>(pa)); return true;
 }
 static bool g15SbaWalk(uint64_t pml4,uint64_t va,uint64_t &pa) {   // como o g15PpgttWalk (1G, 2M, PT de 64K)
  const uint64_t M=0x0000FFFFFFFFF000ULL; uint64_t e;
@@ -1438,12 +1440,21 @@ static void g15SbaBatch(uint64_t pml4,uint64_t va) {
  ++g15SbaN[0];
  if((va&3) || (va&0xFFF)+27*4>4096){++g15SbaN[6];return;}   // v8h35c: so precisa dos 26 dw do comeco na pagina
  uint64_t pa=0; if(!g15SbaWalk(pml4,va&~0xFFFULL,pa)){++g15SbaN[5];return;}
+ if(pa>=(1ULL<<39)){++g15SbaN[5];return;}
+ const uint32_t bo=static_cast<uint32_t>(va&0xFFF)/4, room=1024-bo;
+ {   // v29: classifica pelo mapa fisico (sem mapear); so os batches de midia com o padrao conhecido seguem
+  const uint64_t b0=(pa&~0xFFFULL)+bo*4ULL;
+  auto rd=[&](uint32_t i){return IOMappedRead32(static_cast<IOPhysicalAddress>(b0+4ULL*i));};
+  // so o padrao que o codigo abaixo reescreve: PIPE_CONTROL em 3, PIPELINE_SELECT de midia em 9 e SBA em 10
+  if(!(rd(3)==0x7a000004U && rd(9)==0x69041301U && rd(10)==0x6101000eU)){++g15SbaN[4];return;}
+ }
  auto md=IOMemoryDescriptor::withPhysicalAddress(static_cast<IOPhysicalAddress>(pa&~0xFFFULL),4096,kIODirectionInOut);
  if(!md){++g15SbaN[5];return;}
- auto mp=md->createMappingInTask(kernel_task,0,kIOMapAnywhere|kIOMapDefaultCache);
- if(!mp){md->release();++g15SbaN[5];return;}
+ if(md->prepare()!=kIOReturnSuccess){md->release();++g15SbaN[5];return;}
+ auto mp=md->createMappingInTask(kernel_task,0,kIOMapAnywhere|kIOMapDefaultCache|kIOMapPrefault);
+ if(!mp){md->complete();md->release();++g15SbaN[5];return;}
  auto pg=reinterpret_cast<volatile uint32_t *>(mp->getVirtualAddress());
- const uint32_t bo=static_cast<uint32_t>(va&0xFFF)/4, room=1024-bo; volatile uint32_t *b=pg+bo;
+ volatile uint32_t *b=pg+bo;
  const uint32_t nv=room<64?room:64;
  for(uint32_t i=0;i<nv;i+=16)g15Clf(b+i);
  __asm__ volatile("mfence":::"memory");
@@ -1482,7 +1493,7 @@ static void g15SbaBatch(uint64_t pml4,uint64_t va) {
    __asm__ volatile("mfence":::"memory"); ++g15SbaN[2];
   }
  }
- mp->release(); md->release();
+ mp->release(); md->complete(); md->release();
 }
 static void g15SbaFix(const G15E4Ctx *e,uint32_t from,uint32_t to) {
  if(g15SbaOn<0)g15SbaOn=checkKernelArgument("-wex-g15-guc70-nosbawa")?0:1;

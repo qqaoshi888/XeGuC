@@ -6,6 +6,12 @@ each one is checked byte for byte before it is used.
 ## [Unreleased]
 
 ### Fixed
+- Submission spinning in `kernel_trap -> vm_fault_page` while holding the queue lock (#5, thanks @wh41ev3r; also seen
+  here on 15/12): the media-batch SBA workaround (`g15SbaFix`, Wa_1607854226) created up to five kernel mappings per
+  batch buffer (four PPGTT levels and the batch page) without prefault on every RCS submission, and the first access
+  went through the physical descriptor's pager fault. Page-table and batch reads now go through `IOMappedRead` (the
+  kernel physical map, no mapping and no fault), and only a batch that actually matches the media pattern to rewrite is
+  mapped, prepared and prefaulted; if that mapping does not come up, the batch is left alone.
 - Scheduler 3: the H2G/G2H waits counted loop turns (`us += 10`) instead of time. With slow MMIO (GT stuck, forcewake
   without ack) "1 s" could become minutes, holding WindowServer inside the submission until Apple's watchdog restarted
   the Mac with no panic log. The waits now also stop on the clock.
