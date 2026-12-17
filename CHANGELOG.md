@@ -6,7 +6,8 @@ each one is checked byte for byte before it is used.
 ## [0.2.0] - 2026-12-17
 
 First stable release of scheduler 3 (`IGGuC`) on GuC 70, with everything from the 0.2.0 betas. Recommended boot-args:
-`-xeguc-modo3 -xeguc-nogucrc -xeguc-prio`. Tested here with six parallel Vision jobs for 11 min: 0 CAT, 0 context
+`-xeguc-modo3 -xeguc-nogucrc -xeguc-prio`, plus WhateverXe's `-wex-tgl-no-posh` (required: GuC 70 never runs POSH/POCS,
+see #6). Tested here with six parallel Vision jobs for 11 min: 0 CAT, 0 context
 resets, 0 watchdog stalls, 192k submissions with the longest at 840 us, GuC READY in every check; reports on ADL-S
 UHD 770 and TGL Iris Xe (macOS 15.8 and 26.7).
 

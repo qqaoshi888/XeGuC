@@ -28,6 +28,7 @@ Comum aos dois: SLPC 300-1450 MHz, power gating de mídia, Metal, vídeo (Safari
 - WhateverXe com suporte ao XeGuC, de [rodgod-rr/WhateverXe](https://github.com/rodgod-rr/WhateverXe), ramo `modo3-oficial` (serve para os dois escalonadores; o `g15-guc70` só para o 4). O WhateverXe oficial ainda não suporta o XeGuC.
 - Pacote WhateverXe Graphics 0.4.4 ou 0.4.6. Para computação Metal (Vision, Texto ao Vivo) no escalonador 3, também a camada G15 de [rodgod-rr/WhateverXe-Graphics](https://github.com/rodgod-rr/WhateverXe-Graphics), ramo `g15` (prefetch da binding table, invalidação dos caches de estado depois do STATE_BASE_ADDRESS do compute e despacho fora de ordem do MPS desligado: as correções dos CAT sob computação pesada; rode `sudo bash g15/tools/aplicar.sh`).
 - **Sem** `-disablegfxfirmware` nos boot-args.
+- `-wex-tgl-no-posh` nos boot-args (WhateverXe). O GuC 70 nunca roda o POSH/POCS; com o POSH ligado, o trabalho do RCS espera um POCS que ninguém alimenta e termina em CAT e laço de recuperação (XeGuC#6).
 
 ## Problemas conhecidos (driver Metal)
 

@@ -28,6 +28,7 @@ Common to both: SLPC 300-1450 MHz, media power gating, Metal, video (Safari 4K, 
 - WhateverXe with XeGuC support, from [rodgod-rr/WhateverXe](https://github.com/rodgod-rr/WhateverXe), branch `modo3-oficial` (works for both schedulers; `g15-guc70` covers scheduler 4 only). The official WhateverXe does not support XeGuC yet.
 - WhateverXe Graphics package 0.4.4 or 0.4.6. For Metal compute (Vision, Live Text) on scheduler 3, also the G15 layer from [rodgod-rr/WhateverXe-Graphics](https://github.com/rodgod-rr/WhateverXe-Graphics), branch `g15` (binding-table prefetch, state-cache invalidation after the compute STATE_BASE_ADDRESS and MPS out-of-order dispatch off: the fixes for the CAT errors under heavy compute; run `sudo bash g15/tools/aplicar.sh`).
 - `-disablegfxfirmware` **removed** from the boot-args.
+- `-wex-tgl-no-posh` in the boot-args (WhateverXe). GuC 70 never runs the POSH/POCS pipe; with POSH left on, RCS work waits on a POCS nobody feeds and ends in CAT errors and a recovery loop (XeGuC#6).
 
 ## Known issues (Metal driver)
 
