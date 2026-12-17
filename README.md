@@ -38,8 +38,9 @@ These come from Apple's Metal driver for this GPU (`AppleIntelTGLGraphicsMTLDriv
   it ends in a panic. The same bug hangs Apple's host scheduler. Use the WhateverXe Graphics G15 layer with `sbasempre`;
   with only `ooo`, six or more parallel Vision jobs bring it back.
 - **MPS fused ReLU** (`fusedNeuronDescriptor`) gives wrong results; Vision OCR is not affected.
-- **An isolated GuC engine failure** on RCS about 4 minutes after boot under heavy load, recovered without a panic and not
-  repeated in the same boot; under investigation.
+
+Under investigation (cause not known yet, not attributed to the Metal driver): an isolated GuC engine failure on RCS
+about 4 minutes after boot under heavy load, recovered without a panic and not repeated in the same boot.
 
 ## Install
 

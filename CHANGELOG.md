@@ -17,8 +17,11 @@ UHD 770 and TGL Iris Xe (macOS 15.8 and 26.7).
   `sbasempre`; with only `ooo`, six or more parallel Vision jobs bring it back.
 - MPS fused ReLU (`fusedNeuronDescriptor`) gives wrong results on this driver (reported by @moliyu); Vision OCR is not
   affected.
+
+### Under investigation
 - An isolated GuC engine failure on RCS about 4 minutes after boot under heavy load, recovered without a panic and not
-  repeated later in the same boot. Under investigation (first dGPU GC6 entry or a power policy change around that time).
+  repeated later in the same boot. The cause is not known yet and is not attributed to the Metal driver (candidates:
+  the first dGPU GC6 entry, a power policy change around that time, or GuC/XeGuC's reaction to it).
 
 ### Fixed
 - Submission spinning in `kernel_trap -> vm_fault_page` while holding the queue lock (#5, thanks @wh41ev3r; also seen

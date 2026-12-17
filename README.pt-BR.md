@@ -38,8 +38,9 @@ Vêm do driver Metal da Apple para esta GPU (`AppleIntelTGLGraphicsMTLDriver`), 
   param, termina em panic. O mesmo defeito trava o escalonador do host da Apple. Use a camada G15 do WhateverXe
   Graphics com o `sbasempre`; só com o `ooo`, seis ou mais Vision em paralelo trazem o problema de volta.
 - **ReLU fundido do MPS** (`fusedNeuronDescriptor`) dá resultados errados; o OCR do Vision não é afetado.
-- **Uma falha de motor isolada do GuC** no RCS uns 4 minutos depois do boot com carga pesada, recuperada sem panic e
-  que não se repete no mesmo boot; em investigação.
+
+Em investigação (causa ainda não conhecida, não atribuída ao driver Metal): uma falha de motor isolada do GuC no RCS uns
+4 minutos depois do boot com carga pesada, recuperada sem panic e que não se repete no mesmo boot.
 
 ## Instalação
 
