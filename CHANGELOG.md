@@ -3,7 +3,22 @@
 All notable changes to XeGuC. Patch sites are for `AppleIntelTGLGraphics` 16.0.0 (WhateverXe Graphics package 0.4.4);
 each one is checked byte for byte before it is used.
 
-## [Unreleased]
+## [0.2.0] - 2026-12-17
+
+First stable release of scheduler 3 (`IGGuC`) on GuC 70, with everything from the 0.2.0 betas. Recommended boot-args:
+`-xeguc-modo3 -xeguc-nogucrc -xeguc-prio`. Tested here with six parallel Vision jobs for 11 min: 0 CAT, 0 context
+resets, 0 watchdog stalls, 192k submissions with the longest at 840 us, GuC READY in every check; reports on ADL-S
+UHD 770 and TGL Iris Xe (macOS 15.8 and 26.7).
+
+### Known issues (Metal driver, not GuC)
+- Under heavy Metal compute (several Vision/Core ML jobs at once) Apple's `AppleIntelTGLGraphicsMTLDriver` lets the kernel
+  unmap compute heaps that queued work still uses: CAT errors on `GPGPU_WALKER`, recovered by XeGuC, and a panic if they
+  keep coming. The same driver bug hangs Apple's host scheduler. Keep the WhateverXe Graphics G15 layer on with
+  `sbasempre`; with only `ooo`, six or more parallel Vision jobs bring it back.
+- MPS fused ReLU (`fusedNeuronDescriptor`) gives wrong results on this driver (reported by @moliyu); Vision OCR is not
+  affected.
+- An isolated GuC engine failure on RCS about 4 minutes after boot under heavy load, recovered without a panic and not
+  repeated later in the same boot. Under investigation (first dGPU GC6 entry or a power policy change around that time).
 
 ### Fixed
 - Submission spinning in `kernel_trap -> vm_fault_page` while holding the queue lock (#5, thanks @wh41ev3r; also seen
@@ -24,7 +39,7 @@ each one is checked byte for byte before it is used.
   last slow, GuC checks, GuC found not READY, last C000.
 - GuC liveness check on submission (at most every 500 ms, under the submission's forcewake): if GuC 70 is not READY
   (confirmed with forcewake), a full recovery is requested instead of waiting on a dead GuC. `-xeguc-nolivecheck`
-  disables it.
+  disables it. `G15M3Push` is published with the watchdog every ~2 s.
 
 ## [0.2.0-beta.4] - 2026-12-15
 

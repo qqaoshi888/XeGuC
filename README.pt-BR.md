@@ -12,7 +12,7 @@ O XeGuC é um plugin do [Lilu](https://github.com/acidanthera/Lilu) que faz o ca
 
 O driver da Apple tem dois escalonadores por firmware. O XeGuC roda os dois sobre o GuC 70.
 
-| | Escalonador 3 (`IGGuC`), **recomendado, beta** | Escalonador 4 (`IGScheduler4`), padrão |
+| | Escalonador 3 (`IGGuC`), **recomendado** | Escalonador 4 (`IGScheduler4`), padrão |
 |---|---|---|
 | Boot-arg | `-xeguc-modo3` | nenhum |
 | Ordem entre os apps | no host, antes de o trabalho chegar à GPU (como faz o firmware da própria Apple) | `MI_SEMAPHORE_WAIT` dentro do trabalho da GPU |
@@ -28,6 +28,18 @@ Comum aos dois: SLPC 300-1450 MHz, power gating de mídia, Metal, vídeo (Safari
 - WhateverXe com suporte ao XeGuC, de [rodgod-rr/WhateverXe](https://github.com/rodgod-rr/WhateverXe), ramo `modo3-oficial` (serve para os dois escalonadores; o `g15-guc70` só para o 4). O WhateverXe oficial ainda não suporta o XeGuC.
 - Pacote WhateverXe Graphics 0.4.4 ou 0.4.6. Para computação Metal (Vision, Texto ao Vivo) no escalonador 3, também a camada G15 de [rodgod-rr/WhateverXe-Graphics](https://github.com/rodgod-rr/WhateverXe-Graphics), ramo `g15` (prefetch da binding table, invalidação dos caches de estado depois do STATE_BASE_ADDRESS do compute e despacho fora de ordem do MPS desligado: as correções dos CAT sob computação pesada; rode `sudo bash g15/tools/aplicar.sh`).
 - **Sem** `-disablegfxfirmware` nos boot-args.
+
+## Problemas conhecidos (driver Metal)
+
+Vêm do driver Metal da Apple para esta GPU (`AppleIntelTGLGraphicsMTLDriver`), não do GuC 70 nem do XeGuC:
+
+- **Computação Metal pesada** (vários Vision / Core ML ao mesmo tempo): o driver deixa o kernel desmapear heaps de
+  compute que trabalho na fila ainda usa. No GuC isso aparece como CAT no `GPGPU_WALKER`, que o XeGuC recupera; se não
+  param, termina em panic. O mesmo defeito trava o escalonador do host da Apple. Use a camada G15 do WhateverXe
+  Graphics com o `sbasempre`; só com o `ooo`, seis ou mais Vision em paralelo trazem o problema de volta.
+- **ReLU fundido do MPS** (`fusedNeuronDescriptor`) dá resultados errados; o OCR do Vision não é afetado.
+- **Uma falha de motor isolada do GuC** no RCS uns 4 minutos depois do boot com carga pesada, recuperada sem panic e
+  que não se repete no mesmo boot; em investigação.
 
 ## Instalação
 
@@ -69,6 +81,8 @@ Só no escalonador 3:
 | `-xeguc-h2gstrict` | panic quando o GuC recusa um mode-set ou deregister de um contexto que ele não conhece mais depois de uma recuperação (padrão: conta e segue) |
 | `-xeguc-no-sleepfix` | escalonador 3: não suspende o GuC 70 antes do repouso (nem força a recarga ao acordar) |
 | `-xeguc-no-wakefix` | escalonador 3: não recarrega o GuC 70 antes do `IGGuC::systemDidWake` quando ele acorda sem GuC rodando |
+| `xeguc-pushpanic=<ms>` | escalonador 3: panic com o estado quando um envio fica preso por mais que isso (padrão 2000, 0 desliga) |
+| `-xeguc-nolivecheck` | escalonador 3: não confere se o GuC 70 está pronto no envio |
 
 Só no escalonador 4:
 
@@ -102,7 +116,9 @@ DEPS=/caminho/das/deps bash build.sh
 ## Contribuidores
 
 - [@moliyu](https://github.com/moliyu): fastv8h, a correção da recuperação de contexto travado em `RING_HEAD == RING_TAIL`, o relato do falso panic da vigia do `0xC000`, a análise de force/lite restore e o resto da XeGuC#4 (espera de fim de contexto, vigia); testes na ADL-S UHD 770 (WhateverXe#294).
-- [@wh41ev3r](https://github.com/wh41ev3r): escalonador 3 na TGL Iris Xe (9A49), o relato do panic ao acordar e a análise dele (XeGuC#3).
+- [@wh41ev3r](https://github.com/wh41ev3r): escalonador 3 na TGL Iris Xe (9A49), o relato do panic ao acordar e a análise dele (XeGuC#3), e o envio girando em falta de página com a pista do `g15SbaBatch` (XeGuC#5).
+- [@qqaoshi888](https://github.com/qqaoshi888): o relato do congelamento no zoom de RAW no Preview e a confirmação na TGL Iris Xe / macOS 15.8.2 (WhateverXe#294).
+- [@bruce286](https://github.com/bruce286): o primeiro relato de Display 13 / RPL-P Iris Xe (A7A0) e a análise do POSH (XeGuC#6).
 - [@lymzzyh](https://github.com/lymzzyh): o relato do limite de 4 KB do Lilu com o XeGuC (WhateverXe#294).
 - [@b00t0x](https://github.com/b00t0x): WhateverXe e WhateverXe Graphics, base do XeGuC.
 

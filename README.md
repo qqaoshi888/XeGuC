@@ -12,7 +12,7 @@ XeGuC is a [Lilu](https://github.com/acidanthera/Lilu) plugin that makes the fir
 
 Apple's driver has two firmware schedulers. XeGuC runs both on GuC 70.
 
-| | Scheduler 3 (`IGGuC`), **recommended, beta** | Scheduler 4 (`IGScheduler4`), default |
+| | Scheduler 3 (`IGGuC`), **recommended** | Scheduler 4 (`IGScheduler4`), default |
 |---|---|---|
 | Boot-arg | `-xeguc-modo3` | none |
 | Ordering between apps | on the host, before the work reaches the GPU (as Apple's own firmware does) | `MI_SEMAPHORE_WAIT` inside the GPU work |
@@ -28,6 +28,18 @@ Common to both: SLPC 300-1450 MHz, media power gating, Metal, video (Safari 4K, 
 - WhateverXe with XeGuC support, from [rodgod-rr/WhateverXe](https://github.com/rodgod-rr/WhateverXe), branch `modo3-oficial` (works for both schedulers; `g15-guc70` covers scheduler 4 only). The official WhateverXe does not support XeGuC yet.
 - WhateverXe Graphics package 0.4.4 or 0.4.6. For Metal compute (Vision, Live Text) on scheduler 3, also the G15 layer from [rodgod-rr/WhateverXe-Graphics](https://github.com/rodgod-rr/WhateverXe-Graphics), branch `g15` (binding-table prefetch, state-cache invalidation after the compute STATE_BASE_ADDRESS and MPS out-of-order dispatch off: the fixes for the CAT errors under heavy compute; run `sudo bash g15/tools/aplicar.sh`).
 - `-disablegfxfirmware` **removed** from the boot-args.
+
+## Known issues (Metal driver)
+
+These come from Apple's Metal driver for this GPU (`AppleIntelTGLGraphicsMTLDriver`), not from GuC 70 or XeGuC:
+
+- **Heavy Metal compute** (several Vision / Core ML jobs at once): the driver lets the kernel unmap compute heaps that
+  queued work still uses. On GuC this shows as CAT errors on `GPGPU_WALKER`, which XeGuC recovers; if they keep coming,
+  it ends in a panic. The same bug hangs Apple's host scheduler. Use the WhateverXe Graphics G15 layer with `sbasempre`;
+  with only `ooo`, six or more parallel Vision jobs bring it back.
+- **MPS fused ReLU** (`fusedNeuronDescriptor`) gives wrong results; Vision OCR is not affected.
+- **An isolated GuC engine failure** on RCS about 4 minutes after boot under heavy load, recovered without a panic and not
+  repeated in the same boot; under investigation.
 
 ## Install
 
@@ -69,6 +81,8 @@ Scheduler 3 only:
 | `-xeguc-h2gstrict` | panic when the GuC refuses a mode-set or deregister for a context it no longer knows after a recovery (default: count and go on) |
 | `-xeguc-no-sleepfix` | scheduler 3: do not suspend GuC 70 before sleep (and do not force the reload on wake) |
 | `-xeguc-no-wakefix` | scheduler 3: do not reload GuC 70 before `IGGuC::systemDidWake` when it wakes up without a running GuC |
+| `xeguc-pushpanic=<ms>` | scheduler 3: panic with the state when a submission is stuck longer than this (default 2000, 0 off) |
+| `-xeguc-nolivecheck` | scheduler 3: do not check that GuC 70 is READY on submission |
 
 Scheduler 4 only:
 
@@ -102,7 +116,9 @@ DEPS=/path/to/deps bash build.sh
 ## Contributors
 
 - [@moliyu](https://github.com/moliyu): fastv8h, the recovery fix for a context hung at `RING_HEAD == RING_TAIL`, the GuC `0xC000` watchdog report, the force/lite restore analysis and the rest of XeGuC#4 (end-of-context wait, watchdog); tests on ADL-S UHD 770 (WhateverXe#294).
-- [@wh41ev3r](https://github.com/wh41ev3r): scheduler 3 on TGL Iris Xe (9A49), the wake panic report and its analysis (XeGuC#3).
+- [@wh41ev3r](https://github.com/wh41ev3r): scheduler 3 on TGL Iris Xe (9A49), the wake panic report and its analysis (XeGuC#3), and the submission page-fault spin and its pointer to `g15SbaBatch` (XeGuC#5).
+- [@qqaoshi888](https://github.com/qqaoshi888): the Preview RAW zoom freeze report and the confirmation on TGL Iris Xe / macOS 15.8.2 (WhateverXe#294).
+- [@bruce286](https://github.com/bruce286): the first Display 13 / RPL-P Iris Xe (A7A0) bring-up report and the POSH analysis (XeGuC#6).
 - [@lymzzyh](https://github.com/lymzzyh): the Lilu 4 KB limit report with XeGuC (WhateverXe#294).
 - [@b00t0x](https://github.com/b00t0x): WhateverXe and WhateverXe Graphics, which XeGuC builds on.
 
